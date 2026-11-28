@@ -30,7 +30,8 @@ var (
 const (
 	updateCacheKey = "update_check_cache"
 	updateCacheTTL = 1200 // 20 minutes
-	githubRepo     = "Wei-Shaw/sub2api"
+	// fork: 在线更新从 fork 的 Release 拉取
+	githubRepo     = "HunterSun2005/sub2api"
 
 	// Security: allowed download domains for updates
 	allowedDownloadHost = "github.com"
@@ -650,7 +651,7 @@ func compareVersions(current, latest string) int {
 			return 1
 		}
 	}
-	return 0
+	return compareForkSuffix(current, latest)
 }
 
 func parseVersion(v string) [3]int {
