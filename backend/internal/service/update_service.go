@@ -208,14 +208,10 @@ func (s *UpdateService) applyReleaseAssets(ctx context.Context, releaseAssets []
 		}
 	}
 
-	// Get current executable path
-	exePath, err := os.Executable()
+	// Get install target (fork: 容器内为数据卷中的持久化路径，否则为当前可执行文件)
+	exePath, err := resolveInstallTarget()
 	if err != nil {
-		return fmt.Errorf("failed to get executable path: %w", err)
-	}
-	exePath, err = filepath.EvalSymlinks(exePath)
-	if err != nil {
-		return fmt.Errorf("failed to resolve symlinks: %w", err)
+		return err
 	}
 
 	exeDir := filepath.Dir(exePath)
@@ -258,21 +254,34 @@ func (s *UpdateService) applyReleaseAssets(ctx context.Context, releaseAssets []
 	// If step 2 fails, restore backup
 	backupPath := exePath + ".backup"
 
-	// Remove old backup if exists
-	_ = os.Remove(backupPath)
+	// fork: 首次在线更新到持久化路径时目标尚不存在，无需备份
+	hasCurrent := fileExists(exePath)
 
-	// Step 1: Move current binary to backup
-	if err := os.Rename(exePath, backupPath); err != nil {
-		return fmt.Errorf("backup failed: %w", err)
+	if hasCurrent {
+		// Remove old backup if exists
+		_ = os.Remove(backupPath)
+
+		// Step 1: Move current binary to backup
+		if err := os.Rename(exePath, backupPath); err != nil {
+			return fmt.Errorf("backup failed: %w", err)
+		}
 	}
 
 	// Step 2: Move new binary to target location (atomic, same filesystem)
 	if err := os.Rename(newBinaryPath, exePath); err != nil {
 		// Restore backup on failure
-		if restoreErr := os.Rename(backupPath, exePath); restoreErr != nil {
-			return fmt.Errorf("replace failed and restore failed: %w (restore error: %v)", err, restoreErr)
+		if hasCurrent {
+			if restoreErr := os.Rename(backupPath, exePath); restoreErr != nil {
+				return fmt.Errorf("replace failed and restore failed: %w (restore error: %v)", err, restoreErr)
+			}
+			return fmt.Errorf("replace failed (restored backup): %w", err)
 		}
-		return fmt.Errorf("replace failed (restored backup): %w", err)
+		return fmt.Errorf("replace failed: %w", err)
+	}
+
+	// fork: 记录镜像二进制指纹，容器启动时据此判断是否继续使用该持久化二进制
+	if err := recordImageMarker(exePath); err != nil {
+		return err
 	}
 
 	// Success - backup file is kept for rollback capability
@@ -282,17 +291,17 @@ func (s *UpdateService) applyReleaseAssets(ctx context.Context, releaseAssets []
 
 // Rollback restores the previous version
 func (s *UpdateService) Rollback() error {
-	exePath, err := os.Executable()
+	exePath, err := resolveInstallTarget()
 	if err != nil {
-		return fmt.Errorf("failed to get executable path: %w", err)
-	}
-	exePath, err = filepath.EvalSymlinks(exePath)
-	if err != nil {
-		return fmt.Errorf("failed to resolve symlinks: %w", err)
+		return err
 	}
 
 	backupFile := exePath + ".backup"
 	if _, err := os.Stat(backupFile); os.IsNotExist(err) {
+		// fork: 持久化模式下没有备份时，回退到镜像自带的二进制
+		if reverted, revertErr := revertToImageBinary(exePath); reverted || revertErr != nil {
+			return revertErr
+		}
 		return fmt.Errorf("no backup found")
 	}
 

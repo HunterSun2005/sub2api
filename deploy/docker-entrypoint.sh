@@ -20,4 +20,23 @@ if [ "${1#-}" != "$1" ]; then
     set -- /app/sub2api "$@"
 fi
 
+# fork: 在线更新的二进制持久化到数据卷，容器重建后仍然生效。
+# 后台点击"更新"后新二进制写入 $SUB2API_UPDATE_TARGET，并在旁边记录当时镜像二进制的 sha256。
+# 启动时仅当镜像未变化才使用它；管理员换了镜像则以新镜像为准（以最后一次操作为准）。
+SUB2API_IMAGE_BINARY="${SUB2API_IMAGE_BINARY:-/app/sub2api}"
+SUB2API_UPDATE_TARGET="${SUB2API_UPDATE_TARGET:-/app/data/runtime/sub2api}"
+export SUB2API_IMAGE_BINARY SUB2API_UPDATE_TARGET
+if [ "$1" = "$SUB2API_IMAGE_BINARY" ] && [ -e "$SUB2API_UPDATE_TARGET" ]; then
+    marker="$(dirname "$SUB2API_UPDATE_TARGET")/image.sha256"
+    image_sum="$(sha256sum "$SUB2API_IMAGE_BINARY" | cut -d' ' -f1)"
+    if [ -x "$SUB2API_UPDATE_TARGET" ] && [ -f "$marker" ] && [ "$(cat "$marker")" = "$image_sum" ]; then
+        echo "[entrypoint] using online-updated binary: $SUB2API_UPDATE_TARGET"
+        shift
+        set -- "$SUB2API_UPDATE_TARGET" "$@"
+    else
+        echo "[entrypoint] image changed (or no update record); using image binary and discarding $SUB2API_UPDATE_TARGET"
+        rm -f "$SUB2API_UPDATE_TARGET" "$SUB2API_UPDATE_TARGET.backup" "$marker"
+    fi
+fi
+
 exec "$@"
