@@ -71,6 +71,7 @@ func RegisterAdminRoutes(
 
 		// 卡密管理
 		registerRedeemCodeRoutes(admin, h)
+		registerQuotaRequestAdminRoutes(admin, h) // fork: 额度审批
 
 		// 优惠码管理
 		registerPromoCodeRoutes(admin, h)

@@ -133,6 +133,8 @@ func RegisterUserRoutes(
 			redeem.GET("/history", h.Redeem.GetHistory)
 		}
 
+		registerQuotaRequestUserRoutes(authenticated, h) // fork: 额度申请
+
 		// 用户订阅
 		subscriptions := authenticated.Group("/subscriptions")
 		{

@@ -252,6 +252,19 @@ const routes: RouteRecordRaw[] = [
       descriptionKey: 'redeem.description'
     }
   },
+  // fork: 额度申请
+  {
+    path: '/quota-request',
+    name: 'QuotaRequest',
+    component: () => import('@/views/user/QuotaRequestView.vue'),
+    meta: {
+      requiresAuth: true,
+      requiresAdmin: false,
+      title: 'Quota Request',
+      titleKey: 'quotaRequest.title',
+      descriptionKey: 'quotaRequest.description'
+    }
+  },
   {
     path: '/affiliate',
     name: 'Affiliate',
@@ -594,6 +607,19 @@ const routes: RouteRecordRaw[] = [
       title: 'Redeem Code Management',
       titleKey: 'admin.redeem.title',
       descriptionKey: 'admin.redeem.description'
+    }
+  },
+  // fork: 额度审批
+  {
+    path: '/admin/quota-requests',
+    name: 'AdminQuotaRequests',
+    component: () => import('@/views/admin/QuotaRequestsView.vue'),
+    meta: {
+      requiresAuth: true,
+      requiresAdmin: true,
+      title: 'Quota Approval',
+      titleKey: 'quotaRequest.admin.title',
+      descriptionKey: 'quotaRequest.admin.description'
     }
   },
   {

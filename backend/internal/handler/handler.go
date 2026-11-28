@@ -69,6 +69,7 @@ type Handlers struct {
 	ModelPlaza       *ModelPlazaHandler
 	AsyncImage       *AsyncImageHandler
 	BatchImage       *BatchImageHandler
+	QuotaRequest     *QuotaRequestHandler // fork: 额度申请
 }
 
 // BuildInfo contains build-time information
