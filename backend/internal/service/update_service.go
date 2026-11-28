@@ -31,7 +31,7 @@ const (
 	updateCacheKey = "update_check_cache"
 	updateCacheTTL = 1200 // 20 minutes
 	// fork: 在线更新从 fork 的 Release 拉取
-	githubRepo     = "HunterSun2005/sub2api"
+	githubRepo = "HunterSun2005/sub2api"
 
 	// Security: allowed download domains for updates
 	allowedDownloadHost = "github.com"
