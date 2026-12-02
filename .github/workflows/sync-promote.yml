@@ -1,7 +1,8 @@
 name: Promote upstream sync
 
 # sync-upstream.yml 把上游合并推到 sync/candidate 后，CI 会在该分支上运行。
-# CI 通过：把 main 快进到该提交。CI 失败：开 PR 提醒（修复推到 sync/candidate 即可重试）。
+# CI 通过：把 main 快进到该提交；若带来了上游新版本，自动发布 vx.y.z-fork.1。
+# CI 失败：开 PR 提醒（修复推到 sync/candidate 即可重试）。
 # 不运行候选分支上的任何代码，只做 git 推送与 PR 操作。
 
 on:
@@ -53,12 +54,48 @@ jobs:
       - name: Fast-forward main
         if: steps.check.outputs.current == 'true' && env.CONCLUSION == 'success'
         run: |
+          if git merge-base --is-ancestor "$HEAD_SHA" origin/main; then
+            echo "main already contains ${HEAD_SHA:0:9}."
+            exit 0
+          fi
           if ! git merge-base --is-ancestor origin/main "$HEAD_SHA"; then
             echo "::error::main 已另行前进，无法快进到 ${HEAD_SHA:0:9}。下次 sync 会基于新的 main 重新合并。"
             exit 1
           fi
           git push origin "$HEAD_SHA:refs/heads/main"
           echo "main fast-forwarded to ${HEAD_SHA:0:9}." >> "$GITHUB_STEP_SUMMARY"
+
+      # 上游发了新版本（main 的 VERSION 是不带后缀的 x.y.z）且还没有对应的 fork 版本时，
+      # 自动发布 vx.y.z-fork.1：在 main 上提交 VERSION 后打标签，标签推送触发 release.yml。
+      # fork 自身功能的后续版本（-fork.2 起）仍手动发布。
+      - name: Auto-release new upstream version
+        if: steps.check.outputs.current == 'true' && env.CONCLUSION == 'success'
+        run: |
+          set -euo pipefail
+          git fetch -q origin main --tags
+          if [ "$(git rev-parse origin/main)" != "$HEAD_SHA" ]; then
+            echo "main is not at ${HEAD_SHA:0:9}; skip auto-release."
+            exit 0
+          fi
+          version=$(git show "$HEAD_SHA:backend/cmd/server/VERSION" | tr -d '[:space:]')
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "VERSION is $version (already a fork version); no auto-release."
+            exit 0
+          fi
+          if [ -n "$(git tag -l "v${version}-fork.*")" ]; then
+            echo "A v${version}-fork.* tag already exists; no auto-release."
+            exit 0
+          fi
+          release="${version}-fork.1"
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -q --detach "$HEAD_SHA"
+          echo "$release" > backend/cmd/server/VERSION
+          git commit -q -m "chore: release v$release" backend/cmd/server/VERSION
+          git tag -a "v$release" -m "v$release"
+          # 不加 [skip ci]：它会连带跳过标签推送触发的 release.yml
+          git push --atomic origin HEAD:refs/heads/main "refs/tags/v$release"
+          echo "Tagged v$release; release.yml will publish it." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Open PR on CI failure
         if: steps.check.outputs.current == 'true' && (env.CONCLUSION == 'failure' || env.CONCLUSION == 'timed_out')
