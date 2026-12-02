@@ -73,7 +73,7 @@ func resolveInstallTarget() (string, error) {
 		if !filepath.IsAbs(target) {
 			return "", fmt.Errorf("%s must be an absolute path: %q", envUpdateTarget, target)
 		}
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil { //nolint:gosec // G703: target 仅来自容器 entrypoint 设置的环境变量 SUB2API_UPDATE_TARGET（运维配置），非请求输入
 			return "", fmt.Errorf("failed to create update directory: %w", err)
 		}
 		return target, nil
@@ -109,7 +109,7 @@ func recordImageMarker(target string) error {
 	}
 	markerPath := imageMarkerPath(target)
 	tmp := markerPath + ".tmp"
-	if err := os.WriteFile(tmp, []byte(sum+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(tmp, []byte(sum+"\n"), 0o644); err != nil { //nolint:gosec // G703: 路径为 SUB2API_UPDATE_TARGET 所在目录 + 硬编码文件名，非请求输入
 		return fmt.Errorf("failed to write image marker: %w", err)
 	}
 	if err := os.Rename(tmp, markerPath); err != nil {
@@ -140,7 +140,7 @@ func fileExists(path string) bool {
 }
 
 func fileSHA256(path string) (string, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // G703: 生产代码只传入环境变量 SUB2API_IMAGE_BINARY（运维配置），非请求输入
 	if err != nil {
 		return "", err
 	}
