@@ -1,0 +1,86 @@
+name: Promote upstream sync
+
+# sync-upstream.yml 把上游合并推到 sync/candidate 后，CI 会在该分支上运行。
+# CI 通过：把 main 快进到该提交。CI 失败：开 PR 提醒（修复推到 sync/candidate 即可重试）。
+# 不运行候选分支上的任何代码，只做 git 推送与 PR 操作。
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [sync/candidate]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+env:
+  CANDIDATE: sync/candidate
+
+jobs:
+  promote:
+    # 只处理本仓库分支的 push 触发的 CI（排除来自外部 fork 的同名分支 PR）
+    if: >-
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    env:
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+      RUN_URL: ${{ github.event.workflow_run.html_url }}
+      GH_TOKEN: ${{ secrets.SYNC_TOKEN }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.SYNC_TOKEN }}
+
+      - name: Check candidate is current
+        id: check
+        run: |
+          tip=$(git rev-parse -q --verify "refs/remotes/origin/$CANDIDATE" || true)
+          if [ "$tip" != "$HEAD_SHA" ]; then
+            echo "CI ran on ${HEAD_SHA:0:9}, but $CANDIDATE is now ${tip:0:9}; nothing to do."
+            echo "current=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Fast-forward main
+        if: steps.check.outputs.current == 'true' && env.CONCLUSION == 'success'
+        run: |
+          if ! git merge-base --is-ancestor origin/main "$HEAD_SHA"; then
+            echo "::error::main 已另行前进，无法快进到 ${HEAD_SHA:0:9}。下次 sync 会基于新的 main 重新合并。"
+            exit 1
+          fi
+          git push origin "$HEAD_SHA:refs/heads/main"
+          echo "main fast-forwarded to ${HEAD_SHA:0:9}." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Open PR on CI failure
+        if: steps.check.outputs.current == 'true' && (env.CONCLUSION == 'failure' || env.CONCLUSION == 'timed_out')
+        run: |
+          if [ -z "$(gh pr list --head "$CANDIDATE" --base main --state open --json number -q '.[].number')" ]; then
+            {
+              echo "上游合并后的 CI 未通过，main 未更新。"
+              echo
+              echo "CI 运行：$RUN_URL"
+              echo
+              echo "请把修复提交推到 \`$CANDIDATE\`，CI 通过后 main 会自动快进（此 PR 随之自动合并关闭）："
+              echo
+              echo '```'
+              echo "git fetch origin"
+              echo "git checkout -B $CANDIDATE origin/$CANDIDATE"
+              echo "# 修复后提交"
+              echo "git push origin $CANDIDATE"
+              echo '```'
+            } > "$RUNNER_TEMP/pr-body.md"
+            gh pr create --base main --head "$CANDIDATE" \
+              --title "Sync upstream: CI 未通过" \
+              --body-file "$RUNNER_TEMP/pr-body.md"
+          fi
+          echo "::error::CI failed on $CANDIDATE ($RUN_URL)."
+          exit 1
