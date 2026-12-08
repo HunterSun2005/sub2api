@@ -1,0 +1,25 @@
+#!/usr/bin/env python3
+# fork CI 垫片：在 Linux 上模拟 macOS plutil 的一个子集，
+# 仅支持 deploy/apple-container.sh 用到的 `plutil -extract KEYPATH json|raw -o - -`（从 stdin 读 JSON）。
+import json
+import sys
+
+args = sys.argv[1:]
+if len(args) != 6 or args[0] != "-extract" or args[2] not in ("json", "raw") or args[3:] != ["-o", "-", "-"]:
+    sys.exit("plutil shim: unsupported arguments: " + " ".join(args))
+
+value = json.load(sys.stdin)
+try:
+    for key in args[1].split("."):
+        value = value[int(key)] if isinstance(value, list) else value[key]
+except (KeyError, IndexError, ValueError, TypeError):
+    sys.exit("plutil shim: no value at key path " + args[1])
+
+if args[2] == "json":
+    print(json.dumps(value, indent=2))
+elif isinstance(value, (dict, list)):
+    sys.exit("plutil shim: value at " + args[1] + " is not a scalar")
+elif isinstance(value, bool):
+    print("true" if value else "false")
+else:
+    print(value)

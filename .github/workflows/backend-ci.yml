@@ -9,9 +9,14 @@ permissions:
 
 jobs:
   shell:
-    runs-on: macos-15
+    # fork: 上游用 macos-15，但本 fork 的 macOS 托管 runner 经常排队 15 分钟仍无人领取，
+    # job 被取消导致整个 CI 失败。这些测试都使用假的 container 命令，仅依赖 macOS 的
+    # BSD `stat -f` 和 `plutil`，因此改在 Ubuntu 上运行，用 .github/fork-ci/macos-shims 的垫片代替。
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+      - name: Add macOS command shims
+        run: echo "$GITHUB_WORKSPACE/.github/fork-ci/macos-shims" >> "$GITHUB_PATH"
       - name: Check deployment scripts
         run: |
           /bin/bash -n deploy/apple-container.sh

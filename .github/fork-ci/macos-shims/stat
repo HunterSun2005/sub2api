@@ -1,0 +1,9 @@
+#!/bin/sh
+# fork CI 垫片：在 Linux 上模拟 BSD `stat -f FMT`，转成 GNU `stat -c FMT`。
+# 仅覆盖 deploy/apple-container.sh 用到的格式：%Lp（权限位八进制 = GNU %a）、%u（两者相同）。
+if [ "${1:-}" = "-f" ]; then
+    fmt=$(printf '%s' "$2" | sed 's/%Lp/%a/g')
+    shift 2
+    exec /usr/bin/stat -c "$fmt" "$@"
+fi
+exec /usr/bin/stat "$@"
