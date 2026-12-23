@@ -297,6 +297,19 @@
           />
           <p class="input-hint">{{ t('quotaRequest.admin.settings.freeMaxAmountHint') }}</p>
         </div>
+        <div>
+          <label class="input-label" for="settings-balance-limit">{{ t('quotaRequest.admin.settings.freeBalanceLimit') }}</label>
+          <input
+            id="settings-balance-limit"
+            v-model.number="settingsForm.free_balance_limit"
+            type="number"
+            min="0"
+            step="0.01"
+            class="input mt-1"
+            data-test="settings-balance-limit"
+          />
+          <p class="input-hint">{{ t('quotaRequest.admin.settings.freeBalanceLimitHint') }}</p>
+        </div>
       </div>
       <template #footer>
         <button type="button" class="btn btn-secondary" @click="showSettings = false">{{ t('common.cancel') }}</button>
@@ -610,7 +623,7 @@ async function confirmReject() {
 // ---------------------------------------------------------------------------
 const showSettings = ref(false)
 const savingSettings = ref(false)
-const settingsForm = reactive<QuotaRequestSettings>({ weekly_free_count: 2, free_max_amount: 100 })
+const settingsForm = reactive<QuotaRequestSettings>({ weekly_free_count: 2, free_max_amount: 100, free_balance_limit: 200 })
 
 async function openSettings() {
   try {
@@ -628,7 +641,8 @@ async function saveSettings() {
       settingsForm,
       await adminQuotaRequestAPI.updateSettings({
         weekly_free_count: Math.trunc(Number(settingsForm.weekly_free_count)),
-        free_max_amount: Number(settingsForm.free_max_amount)
+        free_max_amount: Number(settingsForm.free_max_amount),
+        free_balance_limit: Number(settingsForm.free_balance_limit)
       })
     )
     appStore.showSuccess(t('quotaRequest.admin.settings.saved'))

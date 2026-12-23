@@ -1,8 +1,11 @@
 package handler
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -98,4 +101,51 @@ func TestQuotaRequestDTOHidesReviewerForUsers(t *testing.T) {
 	require.Equal(t, "u@example.com", adminView.UserEmail)
 
 	require.Nil(t, quotaRequestToDTO(nil, true))
+}
+
+type quotaSettingRepoStub struct {
+	service.SettingRepository // 未实现的方法调用会 panic
+	values                    map[string]string
+}
+
+func (r *quotaSettingRepoStub) GetMultiple(_ context.Context, keys []string) (map[string]string, error) {
+	out := make(map[string]string, len(keys))
+	for _, k := range keys {
+		if v, ok := r.values[k]; ok {
+			out[k] = v
+		}
+	}
+	return out, nil
+}
+
+func (r *quotaSettingRepoStub) SetMultiple(_ context.Context, settings map[string]string) error {
+	for k, v := range settings {
+		r.values[k] = v
+	}
+	return nil
+}
+
+func TestQuotaRequestAdminUpdateSettingsKeepsOmittedFields(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	repo := &quotaSettingRepoStub{values: map[string]string{
+		service.SettingKeyQuotaRequestFreeBalanceLimit: "350.00",
+	}}
+	h := NewQuotaRequestHandler(service.NewQuotaRequestService(nil, nil, repo, nil, nil, nil))
+
+	// 旧版管理页面只提交两个字段：余额上限应保持原值，而不是被清零。
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPut, "/api/v1/admin/quota-requests/settings",
+		strings.NewReader(`{"weekly_free_count":3,"free_max_amount":50}`))
+	c.Request.Header.Set("Content-Type", "application/json")
+	h.AdminUpdateSettings(c)
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var resp struct {
+		Data service.QuotaRequestSettings `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	require.Equal(t, service.QuotaRequestSettings{WeeklyFreeCount: 3, FreeMaxAmount: 50, FreeBalanceLimit: 350}, resp.Data)
+	require.Equal(t, "350.00", repo.values[service.SettingKeyQuotaRequestFreeBalanceLimit])
+	require.Equal(t, "3", repo.values[service.SettingKeyQuotaRequestWeeklyFreeCount])
 }

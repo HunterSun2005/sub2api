@@ -29,6 +29,10 @@ export interface QuotaRequestItem {
 export interface QuotaRequestOverview {
   weekly_free_count: number
   free_max_amount: number
+  /** 当前余额超过此值时不可免审批 */
+  free_balance_limit: number
+  /** 服务端返回的当前余额，用于判断是否可免审批 */
+  balance: number
   used_free_count: number
   remaining_free: number
   week_start: string

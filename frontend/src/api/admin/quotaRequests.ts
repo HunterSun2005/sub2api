@@ -37,6 +37,7 @@ export interface QuotaRequestDaySummary {
 export interface QuotaRequestSettings {
   weekly_free_count: number
   free_max_amount: number
+  free_balance_limit: number
 }
 
 function cleanParams<T extends object>(params: T): Partial<T> {

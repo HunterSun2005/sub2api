@@ -9,6 +9,7 @@ export default {
     currentBalance: 'Current Balance',
     remainingFree: 'Instant grants left this week',
     freeMax: 'Instant grant limit',
+    balanceLimit: 'Not available while your balance is above ${limit}',
     nextReset: 'Next reset',
     resetRule: 'Resets to {count} every Monday 00:00'
   },
@@ -23,6 +24,7 @@ export default {
     autoHint: 'Eligible for an instant grant: the balance is added right away and uses 1 instant grant.',
     manualNoQuota: 'No instant grants left this week. Add a reason to submit it for admin approval.',
     manualOverLimit: 'Amount exceeds the instant grant limit of ${max}. Add a reason to submit it for admin approval (does not use an instant grant).',
+    manualBalanceOverLimit: 'Your balance is above ${limit}, so instant grants are unavailable. Add a reason to submit it for admin approval (does not use an instant grant).',
     pendingBlocked: 'You already have a request awaiting approval. Wait for the result or withdraw it first.',
     submitAuto: 'Add Now',
     submitManual: 'Submit for Approval',
@@ -120,6 +122,8 @@ export default {
       weeklyFreeCountHint: 'Resets every Monday 00:00 (system timezone). 0 means every request needs approval',
       freeMaxAmount: 'Instant grant limit ($)',
       freeMaxAmountHint: 'Requests up to this amount are granted instantly while grants remain',
+      freeBalanceLimit: 'Instant grant balance cap ($)',
+      freeBalanceLimitHint: 'Users whose current balance is above this cannot use instant grants and must submit for approval',
       saved: 'Rules saved'
     },
     calendar: {

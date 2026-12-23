@@ -23,14 +23,18 @@ const (
 const (
 	SettingKeyQuotaRequestWeeklyFreeCount = "quota_request_weekly_free_count"
 	SettingKeyQuotaRequestFreeMaxAmount   = "quota_request_free_max_amount"
+	// 当前余额超过该值时不可使用免审批次数。
+	SettingKeyQuotaRequestFreeBalanceLimit = "quota_request_free_balance_limit"
 
-	DefaultQuotaRequestWeeklyFreeCount = 2
-	DefaultQuotaRequestFreeMaxAmount   = 100.0
+	DefaultQuotaRequestWeeklyFreeCount  = 2
+	DefaultQuotaRequestFreeMaxAmount    = 100.0
+	DefaultQuotaRequestFreeBalanceLimit = 200.0
 
 	// 配置项与单次申请金额的合理性上限，防止误输入。
-	MaxQuotaRequestWeeklyFreeCount = 100
-	MaxQuotaRequestFreeMaxAmount   = 100000.0
-	MaxQuotaRequestAmount          = 1000000.0
+	MaxQuotaRequestWeeklyFreeCount  = 100
+	MaxQuotaRequestFreeMaxAmount    = 100000.0
+	MaxQuotaRequestFreeBalanceLimit = 1000000.0
+	MaxQuotaRequestAmount           = 1000000.0
 
 	MaxQuotaRequestReasonLength     = 1000
 	MaxQuotaRequestReviewNoteLength = 1000
@@ -92,19 +96,22 @@ type QuotaRequestDaySummary struct {
 
 // QuotaRequestSettings 额度申请规则参数（管理员可配置）。
 type QuotaRequestSettings struct {
-	WeeklyFreeCount int     `json:"weekly_free_count"`
-	FreeMaxAmount   float64 `json:"free_max_amount"`
+	WeeklyFreeCount  int     `json:"weekly_free_count"`
+	FreeMaxAmount    float64 `json:"free_max_amount"`
+	FreeBalanceLimit float64 `json:"free_balance_limit"` // 当前余额超过此值时不可免审批
 }
 
 // QuotaRequestOverview 用户侧概览：本周剩余免审批次数等。
 type QuotaRequestOverview struct {
-	WeeklyFreeCount int           `json:"weekly_free_count"`
-	FreeMaxAmount   float64       `json:"free_max_amount"`
-	UsedFreeCount   int           `json:"used_free_count"`
-	RemainingFree   int           `json:"remaining_free"`
-	WeekStart       time.Time     `json:"week_start"`
-	NextResetAt     time.Time     `json:"next_reset_at"`
-	Pending         *QuotaRequest `json:"-"`
+	WeeklyFreeCount  int           `json:"weekly_free_count"`
+	FreeMaxAmount    float64       `json:"free_max_amount"`
+	FreeBalanceLimit float64       `json:"free_balance_limit"`
+	Balance          float64       `json:"balance"`
+	UsedFreeCount    int           `json:"used_free_count"`
+	RemainingFree    int           `json:"remaining_free"`
+	WeekStart        time.Time     `json:"week_start"`
+	NextResetAt      time.Time     `json:"next_reset_at"`
+	Pending          *QuotaRequest `json:"-"`
 }
 
 // QuotaRequestReview 管理员审批结果。

@@ -9,6 +9,7 @@ export default {
     currentBalance: '当前余额',
     remainingFree: '本周剩余免审批次数',
     freeMax: '单次免审批上限',
+    balanceLimit: '余额超过 ${limit} 时不可免审批',
     nextReset: '下次重置',
     resetRule: '每周一 00:00 重置为 {count} 次'
   },
@@ -23,6 +24,7 @@ export default {
     autoHint: '符合免审批条件，提交后立即到账，并消耗 1 次免审批次数。',
     manualNoQuota: '本周免审批次数已用完，需要填写理由提交管理员审批。',
     manualOverLimit: '金额超过单次免审批上限 ${max}，需要填写理由提交管理员审批（不消耗免审批次数）。',
+    manualBalanceOverLimit: '当前余额超过 ${limit}，不可使用免审批次数，需要填写理由提交管理员审批（不消耗免审批次数）。',
     pendingBlocked: '你已有一条待审批申请，请等待审批结果或撤回后再提交。',
     submitAuto: '立即到账',
     submitManual: '提交审批',
@@ -120,6 +122,8 @@ export default {
       weeklyFreeCountHint: '每周一 00:00（系统时区）重置，0 表示所有申请都需审批',
       freeMaxAmount: '单次免审批上限（$）',
       freeMaxAmountHint: '不超过此金额且有剩余次数时免审批直接到账',
+      freeBalanceLimit: '免审批余额上限（$）',
+      freeBalanceLimitHint: '用户当前余额超过此值时不可使用免审批次数，只能提交人工审批',
       saved: '规则已保存'
     },
     calendar: {

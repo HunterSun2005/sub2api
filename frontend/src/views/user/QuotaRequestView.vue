@@ -32,7 +32,10 @@
             <p class="mt-2 text-3xl font-bold text-gray-900 dark:text-white">
               {{ overview ? '$' + formatMoney(overview.free_max_amount) : '–' }}
             </p>
-            <p v-if="overview" class="mt-2 text-xs text-gray-500 dark:text-dark-400">
+            <p v-if="overview" class="mt-2 text-xs text-gray-500 dark:text-dark-400" data-test="quota-balance-limit">
+              {{ t('quotaRequest.overview.balanceLimit', { limit: formatMoney(overview.free_balance_limit) }) }}
+            </p>
+            <p v-if="overview" class="mt-1 text-xs text-gray-500 dark:text-dark-400">
               {{ t('quotaRequest.overview.nextReset') }}: {{ formatDateTime(overview.next_reset_at) }}
             </p>
           </div>
@@ -287,9 +290,15 @@ const formatMoney = (value: number) => Number(value || 0).toFixed(2)
 
 const validAmount = computed(() => typeof amount.value === 'number' && Number.isFinite(amount.value) && amount.value >= 0.01)
 
+const balanceOverLimit = computed(() => !!overview.value && overview.value.balance > overview.value.free_balance_limit)
+
 const needsApproval = computed(() => {
   if (!overview.value || !validAmount.value) return false
-  return overview.value.remaining_free <= 0 || (amount.value as number) > overview.value.free_max_amount
+  return (
+    overview.value.remaining_free <= 0 ||
+    balanceOverLimit.value ||
+    (amount.value as number) > overview.value.free_max_amount
+  )
 })
 
 const pendingBlocked = computed(() => needsApproval.value && !!overview.value?.pending)
@@ -297,6 +306,10 @@ const pendingBlocked = computed(() => needsApproval.value && !!overview.value?.p
 const modeHint = computed(() => {
   if (!overview.value) return ''
   if (!needsApproval.value) return t('quotaRequest.form.autoHint')
+  // 余额超限时改金额也无法免审批，优先提示
+  if (balanceOverLimit.value) {
+    return t('quotaRequest.form.manualBalanceOverLimit', { limit: formatMoney(overview.value.free_balance_limit) })
+  }
   if ((amount.value as number) > overview.value.free_max_amount) {
     return t('quotaRequest.form.manualOverLimit', { max: formatMoney(overview.value.free_max_amount) })
   }

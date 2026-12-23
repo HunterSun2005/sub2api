@@ -4,6 +4,7 @@ package service
 
 import (
 	"context"
+	"math"
 	"sort"
 	"strconv"
 	"testing"
@@ -433,12 +434,14 @@ func TestQuotaRequestSettings(t *testing.T) {
 
 	settings, err := env.svc.GetSettings(ctx)
 	require.NoError(t, err)
-	require.Equal(t, QuotaRequestSettings{WeeklyFreeCount: 2, FreeMaxAmount: 100}, settings)
+	require.Equal(t, QuotaRequestSettings{WeeklyFreeCount: 2, FreeMaxAmount: 100, FreeBalanceLimit: 200}, settings)
 
-	saved, err := env.svc.UpdateSettings(ctx, QuotaRequestSettings{WeeklyFreeCount: 1, FreeMaxAmount: 20.555})
+	saved, err := env.svc.UpdateSettings(ctx, QuotaRequestSettings{WeeklyFreeCount: 1, FreeMaxAmount: 20.555, FreeBalanceLimit: 300.004})
 	require.NoError(t, err)
 	require.InDelta(t, 20.56, saved.FreeMaxAmount, 1e-9)
+	require.InDelta(t, 300, saved.FreeBalanceLimit, 1e-9)
 	require.Equal(t, "1", env.settings.values[SettingKeyQuotaRequestWeeklyFreeCount])
+	require.Equal(t, "300.00", env.settings.values[SettingKeyQuotaRequestFreeBalanceLimit])
 
 	req, err := env.svc.Submit(ctx, quotaTestUserID, 20.56, "")
 	require.NoError(t, err)
@@ -451,6 +454,9 @@ func TestQuotaRequestSettings(t *testing.T) {
 		{WeeklyFreeCount: MaxQuotaRequestWeeklyFreeCount + 1, FreeMaxAmount: 10},
 		{WeeklyFreeCount: 1, FreeMaxAmount: -1},
 		{WeeklyFreeCount: 1, FreeMaxAmount: MaxQuotaRequestFreeMaxAmount + 1},
+		{WeeklyFreeCount: 1, FreeMaxAmount: 10, FreeBalanceLimit: -1},
+		{WeeklyFreeCount: 1, FreeMaxAmount: 10, FreeBalanceLimit: MaxQuotaRequestFreeBalanceLimit + 1},
+		{WeeklyFreeCount: 1, FreeMaxAmount: 10, FreeBalanceLimit: math.NaN()},
 	} {
 		_, err := env.svc.UpdateSettings(ctx, bad)
 		require.ErrorIsf(t, err, ErrQuotaRequestInvalidSettings, "%+v", bad)
@@ -459,9 +465,10 @@ func TestQuotaRequestSettings(t *testing.T) {
 	// 存储中的非法值回落到默认值
 	env.settings.values[SettingKeyQuotaRequestWeeklyFreeCount] = "abc"
 	env.settings.values[SettingKeyQuotaRequestFreeMaxAmount] = strconv.Itoa(-5)
+	env.settings.values[SettingKeyQuotaRequestFreeBalanceLimit] = "-1"
 	settings, err = env.svc.GetSettings(ctx)
 	require.NoError(t, err)
-	require.Equal(t, QuotaRequestSettings{WeeklyFreeCount: 2, FreeMaxAmount: 100}, settings)
+	require.Equal(t, QuotaRequestSettings{WeeklyFreeCount: 2, FreeMaxAmount: 100, FreeBalanceLimit: 200}, settings)
 }
 
 func TestQuotaRequestZeroWeeklyAllowanceAlwaysNeedsApproval(t *testing.T) {
@@ -475,4 +482,53 @@ func TestQuotaRequestZeroWeeklyAllowanceAlwaysNeedsApproval(t *testing.T) {
 	req, err := env.svc.Submit(ctx, quotaTestUserID, 1, "why")
 	require.NoError(t, err)
 	require.Equal(t, QuotaRequestKindManual, req.Kind)
+}
+
+func TestQuotaRequestBalanceAboveLimitNeedsApproval(t *testing.T) {
+	env := newQuotaTestEnv(t)
+	ctx := context.Background()
+	env.users.users[quotaTestUserID].Balance = 200.01
+
+	overview, err := env.svc.GetOverview(ctx, quotaTestUserID)
+	require.NoError(t, err)
+	require.InDelta(t, 200, overview.FreeBalanceLimit, 1e-9, "default balance limit is $200")
+	require.InDelta(t, 200.01, overview.Balance, 1e-9)
+
+	_, err = env.svc.Submit(ctx, quotaTestUserID, 10, "")
+	require.ErrorIs(t, err, ErrQuotaRequestReasonRequired, "balance over the limit cannot use a free grant")
+
+	req, err := env.svc.Submit(ctx, quotaTestUserID, 10, "still need more")
+	require.NoError(t, err)
+	require.Equal(t, QuotaRequestKindManual, req.Kind)
+	require.InDelta(t, 200.01, env.balance(), 1e-9)
+
+	overview, err = env.svc.GetOverview(ctx, quotaTestUserID)
+	require.NoError(t, err)
+	require.Equal(t, 2, overview.RemainingFree, "manual requests do not consume free allowance")
+}
+
+func TestQuotaRequestBalanceAtLimitStillAutoApproves(t *testing.T) {
+	env := newQuotaTestEnv(t)
+	ctx := context.Background()
+	env.users.users[quotaTestUserID].Balance = 200
+
+	req, err := env.svc.Submit(ctx, quotaTestUserID, 50, "")
+	require.NoError(t, err)
+	require.Equal(t, QuotaRequestKindAuto, req.Kind, "only a balance strictly above the limit blocks free grants")
+	require.InDelta(t, 250, env.balance(), 1e-9)
+}
+
+func TestQuotaRequestBalanceLimitUsesBalanceAfterPreviousGrant(t *testing.T) {
+	env := newQuotaTestEnv(t)
+	ctx := context.Background()
+	_, err := env.svc.UpdateSettings(ctx, QuotaRequestSettings{WeeklyFreeCount: 5, FreeMaxAmount: 100, FreeBalanceLimit: 100})
+	require.NoError(t, err)
+
+	first, err := env.svc.Submit(ctx, quotaTestUserID, 100, "")
+	require.NoError(t, err)
+	require.Equal(t, QuotaRequestKindAuto, first.Kind)
+	require.InDelta(t, 105, env.balance(), 1e-9)
+
+	_, err = env.svc.Submit(ctx, quotaTestUserID, 10, "")
+	require.ErrorIs(t, err, ErrQuotaRequestReasonRequired, "the grant pushed the balance over the limit")
 }

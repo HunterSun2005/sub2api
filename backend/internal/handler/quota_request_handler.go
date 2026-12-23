@@ -106,13 +106,15 @@ func (h *QuotaRequestHandler) GetOverview(c *gin.Context) {
 		return
 	}
 	response.Success(c, gin.H{
-		"weekly_free_count": overview.WeeklyFreeCount,
-		"free_max_amount":   overview.FreeMaxAmount,
-		"used_free_count":   overview.UsedFreeCount,
-		"remaining_free":    overview.RemainingFree,
-		"week_start":        overview.WeekStart,
-		"next_reset_at":     overview.NextResetAt,
-		"pending":           quotaRequestToDTO(overview.Pending, false),
+		"weekly_free_count":  overview.WeeklyFreeCount,
+		"free_max_amount":    overview.FreeMaxAmount,
+		"free_balance_limit": overview.FreeBalanceLimit,
+		"balance":            overview.Balance,
+		"used_free_count":    overview.UsedFreeCount,
+		"remaining_free":     overview.RemainingFree,
+		"week_start":         overview.WeekStart,
+		"next_reset_at":      overview.NextResetAt,
+		"pending":            quotaRequestToDTO(overview.Pending, false),
 	})
 }
 
@@ -283,7 +285,12 @@ func (h *QuotaRequestHandler) AdminGetSettings(c *gin.Context) {
 
 // AdminUpdateSettings PUT /api/v1/admin/quota-requests/settings
 func (h *QuotaRequestHandler) AdminUpdateSettings(c *gin.Context) {
-	var req service.QuotaRequestSettings
+	// 以当前设置为底再解析请求体：请求中缺省的字段保持原值（兼容尚未刷新的旧版管理页面）。
+	req, err := h.service.GetSettings(c.Request.Context())
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.BadRequest(c, "Invalid request: "+err.Error())
 		return

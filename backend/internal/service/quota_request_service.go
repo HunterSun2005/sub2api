@@ -21,7 +21,8 @@ import (
 // 规则：
 //   - 每个普通用户每周（按系统时区，周一 00:00 起算）有 WeeklyFreeCount 次免审批机会，
 //     每次可直接给自己增加不超过 FreeMaxAmount 的余额。
-//   - 剩余次数为 0、或申请金额超过 FreeMaxAmount 时，需填写理由提交人工审批；
+//   - 当前余额超过 FreeBalanceLimit 时不可使用免审批次数（余额充足时无需再免审批加额度）。
+//   - 剩余次数为 0、申请金额超过 FreeMaxAmount、或余额超过 FreeBalanceLimit 时，需填写理由提交人工审批；
 //     同一用户同一时间最多一条待审批申请。
 //   - 剩余次数不单独存储，而是统计本周已发生的免审批记录得出，因此无需定时任务"重置"。
 
@@ -84,12 +85,14 @@ func entQuotaRequestTxRunner(client *dbent.Client) quotaRequestTxRunner {
 // GetSettings 读取规则参数，缺失或非法时回落到默认值。
 func (s *QuotaRequestService) GetSettings(ctx context.Context) (QuotaRequestSettings, error) {
 	settings := QuotaRequestSettings{
-		WeeklyFreeCount: DefaultQuotaRequestWeeklyFreeCount,
-		FreeMaxAmount:   DefaultQuotaRequestFreeMaxAmount,
+		WeeklyFreeCount:  DefaultQuotaRequestWeeklyFreeCount,
+		FreeMaxAmount:    DefaultQuotaRequestFreeMaxAmount,
+		FreeBalanceLimit: DefaultQuotaRequestFreeBalanceLimit,
 	}
 	values, err := s.settingRepo.GetMultiple(ctx, []string{
 		SettingKeyQuotaRequestWeeklyFreeCount,
 		SettingKeyQuotaRequestFreeMaxAmount,
+		SettingKeyQuotaRequestFreeBalanceLimit,
 	})
 	if err != nil {
 		return settings, fmt.Errorf("load quota request settings: %w", err)
@@ -104,6 +107,11 @@ func (s *QuotaRequestService) GetSettings(ctx context.Context) (QuotaRequestSett
 			settings.FreeMaxAmount = roundQuotaAmount(v)
 		}
 	}
+	if raw := strings.TrimSpace(values[SettingKeyQuotaRequestFreeBalanceLimit]); raw != "" {
+		if v, err := strconv.ParseFloat(raw, 64); err == nil && v >= 0 && v <= MaxQuotaRequestFreeBalanceLimit && !math.IsNaN(v) {
+			settings.FreeBalanceLimit = roundQuotaAmount(v)
+		}
+	}
 	return settings, nil
 }
 
@@ -115,19 +123,28 @@ func (s *QuotaRequestService) UpdateSettings(ctx context.Context, settings Quota
 	if math.IsNaN(settings.FreeMaxAmount) || settings.FreeMaxAmount < 0 || settings.FreeMaxAmount > MaxQuotaRequestFreeMaxAmount {
 		return QuotaRequestSettings{}, ErrQuotaRequestInvalidSettings
 	}
+	if math.IsNaN(settings.FreeBalanceLimit) || settings.FreeBalanceLimit < 0 || settings.FreeBalanceLimit > MaxQuotaRequestFreeBalanceLimit {
+		return QuotaRequestSettings{}, ErrQuotaRequestInvalidSettings
+	}
 	settings.FreeMaxAmount = roundQuotaAmount(settings.FreeMaxAmount)
+	settings.FreeBalanceLimit = roundQuotaAmount(settings.FreeBalanceLimit)
 	if err := s.settingRepo.SetMultiple(ctx, map[string]string{
-		SettingKeyQuotaRequestWeeklyFreeCount: strconv.Itoa(settings.WeeklyFreeCount),
-		SettingKeyQuotaRequestFreeMaxAmount:   strconv.FormatFloat(settings.FreeMaxAmount, 'f', 2, 64),
+		SettingKeyQuotaRequestWeeklyFreeCount:  strconv.Itoa(settings.WeeklyFreeCount),
+		SettingKeyQuotaRequestFreeMaxAmount:    strconv.FormatFloat(settings.FreeMaxAmount, 'f', 2, 64),
+		SettingKeyQuotaRequestFreeBalanceLimit: strconv.FormatFloat(settings.FreeBalanceLimit, 'f', 2, 64),
 	}); err != nil {
 		return QuotaRequestSettings{}, fmt.Errorf("save quota request settings: %w", err)
 	}
 	return settings, nil
 }
 
-// GetOverview 返回用户本周的免审批额度使用情况及当前待审批申请。
+// GetOverview 返回用户本周的免审批额度使用情况、当前余额及待审批申请。
 func (s *QuotaRequestService) GetOverview(ctx context.Context, userID int64) (*QuotaRequestOverview, error) {
 	settings, err := s.GetSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	user, err := s.userRepo.GetByID(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -141,13 +158,15 @@ func (s *QuotaRequestService) GetOverview(ctx context.Context, userID int64) (*Q
 		return nil, err
 	}
 	return &QuotaRequestOverview{
-		WeeklyFreeCount: settings.WeeklyFreeCount,
-		FreeMaxAmount:   settings.FreeMaxAmount,
-		UsedFreeCount:   used,
-		RemainingFree:   remainingFree(settings.WeeklyFreeCount, used),
-		WeekStart:       weekStart,
-		NextResetAt:     nextReset,
-		Pending:         pending,
+		WeeklyFreeCount:  settings.WeeklyFreeCount,
+		FreeMaxAmount:    settings.FreeMaxAmount,
+		FreeBalanceLimit: settings.FreeBalanceLimit,
+		Balance:          user.Balance,
+		UsedFreeCount:    used,
+		RemainingFree:    remainingFree(settings.WeeklyFreeCount, used),
+		WeekStart:        weekStart,
+		NextResetAt:      nextReset,
+		Pending:          pending,
 	}, nil
 }
 
@@ -186,6 +205,11 @@ func (s *QuotaRequestService) Submit(ctx context.Context, userID int64, amount f
 		if err != nil {
 			return err
 		}
+		// 加锁后重新读取余额：同一用户的提交已串行化，能看到前一笔免审批发放后的余额。
+		current, err := s.userRepo.GetByID(txCtx, userID)
+		if err != nil {
+			return err
+		}
 
 		req := &QuotaRequest{
 			UserID:          userID,
@@ -194,7 +218,7 @@ func (s *QuotaRequestService) Submit(ctx context.Context, userID int64, amount f
 			CreatedAt:       now,
 			UpdatedAt:       now,
 		}
-		if remainingFree(settings.WeeklyFreeCount, used) > 0 && amount <= settings.FreeMaxAmount {
+		if freeGrantEligible(settings, used, current.Balance, amount) {
 			granted := amount
 			req.Kind = QuotaRequestKindAuto
 			req.Status = QuotaRequestStatusApproved
@@ -344,6 +368,13 @@ func (s *QuotaRequestService) invalidateBalanceCaches(ctx context.Context, userI
 			logger.LegacyPrintf("service.quota_request", "invalidate user balance cache failed: user_id=%d err=%v", userID, err)
 		}
 	}()
+}
+
+// freeGrantEligible 判断本次申请能否免审批：有剩余次数、金额不超过单次上限、且当前余额不超过余额上限。
+func freeGrantEligible(settings QuotaRequestSettings, used int, balance, amount float64) bool {
+	return remainingFree(settings.WeeklyFreeCount, used) > 0 &&
+		amount <= settings.FreeMaxAmount &&
+		balance <= settings.FreeBalanceLimit
 }
 
 func remainingFree(weekly, used int) int {
