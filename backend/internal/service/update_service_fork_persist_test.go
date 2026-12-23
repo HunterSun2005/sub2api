@@ -13,10 +13,55 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/sysutil"
 	"github.com/stretchr/testify/require"
 )
+
+var (
+	selfExeOnce  sync.Once
+	selfExeBytes []byte
+	selfExeErr   error
+)
+
+// fakeBinary 返回当前平台可通过格式校验的"二进制"：测试可执行文件本身 + 版本标记。
+// 上游在安装前（verifyBinary）和回滚前（VerifyBinaryForCurrentPlatform）都会校验 ELF/Mach-O/PE 格式，
+// 因此不能再用短字符串充当二进制；末尾追加的标记不影响格式解析，用于区分不同版本。
+func fakeBinary(t *testing.T, tag string) []byte {
+	t.Helper()
+	selfExeOnce.Do(func() {
+		exe, err := os.Executable()
+		if err != nil {
+			selfExeErr = err
+			return
+		}
+		selfExeBytes, selfExeErr = os.ReadFile(exe)
+	})
+	require.NoError(t, selfExeErr)
+	out := make([]byte, 0, len(selfExeBytes)+len(tag)+1)
+	out = append(out, selfExeBytes...)
+	return append(append(out, '\n'), tag...)
+}
+
+// requireBinary 断言 path 处是带 tag 标记的 fakeBinary（不打印大段二进制 diff）。
+func requireBinary(t *testing.T, path, tag string, msgAndArgs ...any) {
+	t.Helper()
+	got, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.True(t, bytes.Equal(fakeBinary(t, tag), got), msgAndArgs...)
+}
+
+// newPersistTestService 创建 UpdateService：保留真实的二进制格式校验，跳过执行 "-version" 的冒烟检查
+// （测试可执行文件不认识该参数）。
+func newPersistTestService() *UpdateService {
+	svc := NewUpdateService(nil, nil, "0.2.26-fork.1", "release")
+	svc.verifyBinaryFn = func(_ context.Context, path string) error {
+		return sysutil.VerifyBinaryForCurrentPlatform(path)
+	}
+	return svc
+}
 
 // fakeReleaseClient 提供一个内存中的 release 压缩包和 checksums.txt。
 type fakeReleaseClient struct {
@@ -40,13 +85,15 @@ func (c *fakeReleaseClient) FetchChecksumFile(context.Context, string) ([]byte, 
 	return c.checksums, nil
 }
 
-func newFakeRelease(t *testing.T, binaryContent string) (*fakeReleaseClient, []Asset) {
+func newFakeRelease(t *testing.T, tag string) (*fakeReleaseClient, []Asset) {
 	t.Helper()
+	binaryContent := fakeBinary(t, tag)
 	var buf bytes.Buffer
-	gz := gzip.NewWriter(&buf)
+	gz, err := gzip.NewWriterLevel(&buf, gzip.BestSpeed)
+	require.NoError(t, err)
 	tw := tar.NewWriter(gz)
 	require.NoError(t, tw.WriteHeader(&tar.Header{Name: "sub2api", Mode: 0o755, Size: int64(len(binaryContent)), Typeflag: tar.TypeReg}))
-	_, err := tw.Write([]byte(binaryContent))
+	_, err = tw.Write(binaryContent)
 	require.NoError(t, err)
 	require.NoError(t, tw.Close())
 	require.NoError(t, gz.Close())
@@ -94,13 +141,13 @@ func readFile(t *testing.T, path string) string {
 
 func TestPersistentUpdateInstallsIntoDataVolume(t *testing.T) {
 	env := setupPersistEnv(t)
-	svc := NewUpdateService(nil, nil, "0.2.26-fork.1", "release")
+	svc := newPersistTestService()
 
 	client, assets := newFakeRelease(t, "release-v2")
 	svc.githubClient = client
 	require.NoError(t, svc.applyReleaseAssets(context.Background(), assets))
 
-	require.Equal(t, "release-v2", readFile(t, env.target))
+	requireBinary(t, env.target, "release-v2")
 	require.Equal(t, "image-binary", readFile(t, env.imageBin), "image binary must not be touched")
 	require.NoFileExists(t, env.target+".backup", "first install has nothing to back up")
 	imageSum, err := fileSHA256(env.imageBin)
@@ -114,12 +161,12 @@ func TestPersistentUpdateInstallsIntoDataVolume(t *testing.T) {
 	client, assets = newFakeRelease(t, "release-v3")
 	svc.githubClient = client
 	require.NoError(t, svc.applyReleaseAssets(context.Background(), assets))
-	require.Equal(t, "release-v3", readFile(t, env.target))
-	require.Equal(t, "release-v2", readFile(t, env.target+".backup"))
+	requireBinary(t, env.target, "release-v3")
+	requireBinary(t, env.target+".backup", "release-v2")
 
 	// 回滚到备份
 	require.NoError(t, svc.Rollback())
-	require.Equal(t, "release-v2", readFile(t, env.target))
+	requireBinary(t, env.target, "release-v2")
 	require.FileExists(t, env.marker)
 
 	// 没有备份时回滚：删除持久化二进制，回到镜像版本
@@ -134,7 +181,7 @@ func TestPersistentUpdateInstallsIntoDataVolume(t *testing.T) {
 
 func TestPersistentUpdateChecksumMismatchLeavesStateUntouched(t *testing.T) {
 	env := setupPersistEnv(t)
-	svc := NewUpdateService(nil, nil, "0.2.26-fork.1", "release")
+	svc := newPersistTestService()
 	client, assets := newFakeRelease(t, "release-v2")
 	client.checksums = []byte("0000000000000000000000000000000000000000000000000000000000000000  " + assets[0].Name + "\n")
 	svc.githubClient = client
@@ -148,7 +195,8 @@ func TestPersistentUpdateChecksumMismatchLeavesStateUntouched(t *testing.T) {
 func TestResolveInstallTarget(t *testing.T) {
 	t.Setenv(envUpdateTarget, "")
 	t.Setenv(envImageBinary, "")
-	got, err := resolveInstallTarget()
+	svc := &UpdateService{}
+	got, err := svc.resolveInstallTarget()
 	require.NoError(t, err)
 	exe, err := os.Executable()
 	require.NoError(t, err)
@@ -162,13 +210,13 @@ func TestResolveInstallTarget(t *testing.T) {
 	require.False(t, reverted)
 
 	t.Setenv(envUpdateTarget, "relative/sub2api")
-	_, err = resolveInstallTarget()
+	_, err = svc.resolveInstallTarget()
 	require.ErrorContains(t, err, "absolute")
 
 	dir := t.TempDir()
 	target := filepath.Join(dir, "nested", "runtime", "sub2api")
 	t.Setenv(envUpdateTarget, target)
-	got, err = resolveInstallTarget()
+	got, err = svc.resolveInstallTarget()
 	require.NoError(t, err)
 	require.Equal(t, target, got)
 	require.DirExists(t, filepath.Dir(target), "parent directory is created")

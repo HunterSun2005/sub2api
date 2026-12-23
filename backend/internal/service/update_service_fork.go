@@ -68,7 +68,8 @@ const (
 )
 
 // resolveInstallTarget 返回在线更新应写入的二进制路径。
-func resolveInstallTarget() (string, error) {
+// 未设置 SUB2API_UPDATE_TARGET 时沿用上游的 resolveExecutablePath（处理热重载后的 .backup inode，并支持测试注入）。
+func (s *UpdateService) resolveInstallTarget() (string, error) {
 	if target := strings.TrimSpace(os.Getenv(envUpdateTarget)); target != "" {
 		if !filepath.IsAbs(target) {
 			return "", fmt.Errorf("%s must be an absolute path: %q", envUpdateTarget, target)
@@ -78,16 +79,7 @@ func resolveInstallTarget() (string, error) {
 		}
 		return target, nil
 	}
-
-	exePath, err := os.Executable()
-	if err != nil {
-		return "", fmt.Errorf("failed to get executable path: %w", err)
-	}
-	exePath, err = filepath.EvalSymlinks(exePath)
-	if err != nil {
-		return "", fmt.Errorf("failed to resolve symlinks: %w", err)
-	}
-	return exePath, nil
+	return s.resolveExecutablePath()
 }
 
 func persistentUpdateEnabled() bool {
